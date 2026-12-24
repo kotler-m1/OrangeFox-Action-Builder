@@ -1,11 +1,9 @@
 name: OFox - LXX521 - Build
-
 # Credits to:
 # https://github.com/TeamWin
 # https://gitlab.com/OrangeFox
 # https://github.com/azwhikaru for Recovery Builder Template
 # And all Contributors in every repositories I used
-
 on:
   workflow_dispatch:
     inputs:
@@ -51,13 +49,12 @@ on:
       CUSTOM_MAKEFILE_URL:
         description: 'Raw URL of the custom core Makefile (used when PATCH_CORE_MAKEFILE is true)'
         required: false
-        default: 'https://raw.githubusercontent.com/kotler-m1/android_device_lava_LXX521-recovery/PE-14/Makefile'
+        default: 'https://raw.githubusercontent.com/kotler-m1/android_device_lava_LXX521-recovery/refs/heads/PE-14/Makefile'
       APPLY_LXX521_FBE_PATCH:
         description: 'Apply the LXX521 TrustKernel early metadata-decryption patch (OrangeFox 12.1 only)'
         required: true
         default: true
         type: boolean
-
 jobs:
   build:
     name: Build OFR by ${{ github.actor }}
@@ -97,7 +94,6 @@ jobs:
             exit 1
           fi
         fi
-
     - name: Display Inputs
       run: |
         echo "::group::User Environment Variables"
@@ -111,7 +107,6 @@ jobs:
         echo "Custom Makefile URL: ${{ inputs.CUSTOM_MAKEFILE_URL }}"
         echo "Apply LXX521 FBE source patch: ${{ inputs.APPLY_LXX521_FBE_PATCH }}"
         echo "::endgroup::"
-
     - name: Checkout
       uses: actions/checkout@v4
 
@@ -129,7 +124,6 @@ jobs:
         git clone https://gitlab.com/OrangeFox/misc/scripts.git -b master
         cd scripts
         sudo bash setup/android_build_env.sh
-
     - name: Set-up Manifest
       run: |
         mkdir -p ${GITHUB_WORKSPACE}/OrangeFox
@@ -139,7 +133,6 @@ jobs:
         git clone https://gitlab.com/OrangeFox/sync.git -b master
         cd sync
         ./orangefox_sync.sh --branch ${{ inputs.MANIFEST_BRANCH }} --path ${GITHUB_WORKSPACE}/OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}
-
     - name: Install Custom Core Makefile
       if: inputs.PATCH_CORE_MAKEFILE == true
       run: |
@@ -152,7 +145,6 @@ jobs:
 
         URL="${{ inputs.CUSTOM_MAKEFILE_URL }}"
         echo "Downloading custom core Makefile: $URL"
-
         if ! curl -fsSL "$URL" -o /tmp/custom_Makefile; then
           echo "::error::Failed to download $URL"
           exit 1
@@ -169,14 +161,12 @@ jobs:
           echo "::error::Downloaded file does not reference INTERNAL_VENDOR_RAMDISK_TARGET - wrong file."
           exit 1
         fi
-
         echo "---- diff summary vs stock core/Makefile ----"
         diff -u "$MF" /tmp/custom_Makefile | head -40 || true
         echo "---------------------------------------------"
 
         cp /tmp/custom_Makefile "$MF"
         echo "Replaced $MF with custom version."
-
         echo "---- verification ----"
         if grep -q 'ifdef BOARD_PREBUILT_VENDOR_RAMDISK' "$MF"; then
           echo "OK: BOARD_PREBUILT_VENDOR_RAMDISK branch present."
@@ -185,7 +175,6 @@ jobs:
           echo "::error::Custom Makefile does not contain BOARD_PREBUILT_VENDOR_RAMDISK support."
           exit 1
         fi
-
     - name: Verify Vendor Boot Makefile Support
       if: inputs.BUILD_TARGET == 'vendorboot'
       run: |
@@ -211,7 +200,6 @@ jobs:
           exit 1
         fi
         echo "Verified prebuilt PLATFORM ramdisk and RECOVERY fragment build rules."
-
     - name: Clone Device Tree
       run: |
         cd ${GITHUB_WORKSPACE}/OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}
@@ -222,13 +210,11 @@ jobs:
         git clone --branch "$DEVICE_TREE_BRANCH" "$DEVICE_TREE_URL" "$DEVICE_PATH"
         cd "$DEVICE_PATH"
         echo "COMMIT_ID=$(git rev-parse HEAD)" >> $GITHUB_ENV
-
     - name: Apply LXX521 TrustKernel Early-Decryption Patch
       if: inputs.APPLY_LXX521_FBE_PATCH == true
       run: |
         set -euo pipefail
         cd "${GITHUB_WORKSPACE}/OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}"
-
         DEVICE_DIR="${{ inputs.DEVICE_PATH }}"
         BOARD_CONFIG="$DEVICE_DIR/BoardConfig.mk"
         RECOVERY_FSTAB="$DEVICE_DIR/recovery/root/recovery.fstab"
@@ -236,6 +222,7 @@ jobs:
         TRUSTKERNEL_SCRIPT="$DEVICE_DIR/recovery/root/sbin/trustkernel.twrp.sh"
         PATCH="$DEVICE_DIR/patches/0001-lxx521-trustkernel-early-decrypt.patch"
         RECOVERY_SOURCE=bootable/recovery
+        KEYSTORE2_RC="$RECOVERY_SOURCE/etc/init/keystore2.rc"
 
         for required in "$BOARD_CONFIG" "$RECOVERY_FSTAB" "$TRUSTKERNEL_RC" "$TRUSTKERNEL_SCRIPT" "$PATCH"; do
           if [ ! -f "$required" ]; then
@@ -248,14 +235,22 @@ jobs:
         grep -Fq 'TW_LXX521_TRUSTKERNEL := true' "$BOARD_CONFIG" || { echo "::error::TW_LXX521_TRUSTKERNEL := true is missing"; exit 1; }
         grep -Fq 'TW_INCLUDE_CRYPTO_FBE := true' "$BOARD_CONFIG" || { echo "::error::TW_INCLUDE_CRYPTO_FBE := true is missing"; exit 1; }
         grep -Fq 'TW_INCLUDE_FBE_METADATA_DECRYPT := true' "$BOARD_CONFIG" || { echo "::error::TW_INCLUDE_FBE_METADATA_DECRYPT := true is missing"; exit 1; }
-        grep -Fq '/mnt/vendor/persist' "$RECOVERY_FSTAB" || { echo "::error::persist mount entry is missing from recovery.fstab"; exit 1; }
-        grep -Fq '/mnt/vendor/protect_f' "$RECOVERY_FSTAB" || { echo "::error::protect_f mount entry is missing from recovery.fstab"; exit 1; }
+
+        # The normalized recovery mount points must match twrp.flags and the C++ hook.
+        grep -Eq '^[[:space:]]*/dev/block/by-name/persist[[:space:]]+/persist([[:space:]]|$)' "$RECOVERY_FSTAB" || { echo "::error::persist mount entry (/persist) is missing from recovery.fstab"; exit 1; }
+        grep -Eq '^[[:space:]]*/dev/block/by-name/protect1[[:space:]]+/protect_f([[:space:]]|$)' "$RECOVERY_FSTAB" || { echo "::error::protect_f mount entry (/protect_f) is missing from recovery.fstab"; exit 1; }
         grep -Fq 'mounttodecrypt' "$RECOVERY_FSTAB" || { echo "::error::mounttodecrypt flags are missing from recovery.fstab"; exit 1; }
+
+        if grep -Eq '/mnt/vendor/(persist|protect_f)' "$RECOVERY_FSTAB"; then
+          echo "::error::Legacy /mnt/vendor persist/protect_f mount paths remain in recovery.fstab."
+          exit 1
+        fi
+
         grep -Fq 'twrp.mount_to_decrypt=1' "$TRUSTKERNEL_RC" || { echo "::error::TrustKernel trigger is missing from init rc"; exit 1; }
         grep -Fq 'vendor.trustkernel.fs.state=prepare' "$TRUSTKERNEL_RC" || { echo "::error::TrustKernel prepare transition is missing"; exit 1; }
         grep -Fq 'vendor.trustkernel.fs.state=ready' "$TRUSTKERNEL_RC" || { echo "::error::TrustKernel ready transition is missing"; exit 1; }
-        grep -Fq -- '--prot /mnt/vendor/persist/t6_twrp' "$TRUSTKERNEL_RC" || { echo "::error::TrustKernel is not using the isolated persist T6 copy"; exit 1; }
-        grep -Fq -- '--prot /mnt/vendor/protect_f/tee_twrp' "$TRUSTKERNEL_RC" || { echo "::error::TrustKernel is not using the isolated protect_f TEE copy"; exit 1; }
+        grep -Fq -- '--prot /persist/t6_twrp' "$TRUSTKERNEL_RC" || { echo "::error::TrustKernel is not using the isolated persist T6 copy (/persist/t6_twrp)"; exit 1; }
+        grep -Fq -- '--prot /protect_f/tee_twrp' "$TRUSTKERNEL_RC" || { echo "::error::TrustKernel is not using the isolated protect_f TEE copy (/protect_f/tee_twrp)"; exit 1; }
         grep -Fq 'service vendor.keymint-3-0-trustkernel' "$TRUSTKERNEL_RC" || { echo "::error::AIDL KeyMint service declaration is missing"; exit 1; }
         grep -Fq 'service vendor.gatekeeper' "$TRUSTKERNEL_RC" || { echo "::error::Gatekeeper service declaration is missing"; exit 1; }
         grep -R -Fq 'import /init.recovery.trustkernel.rc' "$DEVICE_DIR/recovery/root" --include='*.rc' || { echo "::error::No recovery init rc imports init.recovery.trustkernel.rc"; exit 1; }
@@ -265,9 +260,23 @@ jobs:
           echo "::error::OrangeFox recovery source directory not found: $RECOVERY_SOURCE"
           exit 1
         fi
+
         git -C "$RECOVERY_SOURCE" apply --check "$PWD/$PATCH"
         git -C "$RECOVERY_SOURCE" apply "$PWD/$PATCH"
         git -C "$RECOVERY_SOURCE" diff --check
+
+        # Confirm Keystore2 is delayed until the LXX521 TrustKernel-ready event.
+        if [ ! -f "$KEYSTORE2_RC" ]; then
+          echo "::error::Keystore2 init file is missing: $KEYSTORE2_RC"
+          exit 1
+        fi
+        grep -Eq '^[[:space:]]+disabled[[:space:]]*$' "$KEYSTORE2_RC" || { echo "::error::Keystore2 service is not disabled for delayed startup"; exit 1; }
+        if grep -Eq '^on[[:space:]]+late-init[[:space:]]*$|^[[:space:]]+start[[:space:]]+keystore2[[:space:]]*$' "$KEYSTORE2_RC"; then
+          echo "::error::Generic Keystore2 late-init startup is still present."
+          exit 1
+        fi
+        grep -Fq 'start keystore2' "$TRUSTKERNEL_RC" || { echo "::error::Keystore2 is not started from the TrustKernel-ready event"; exit 1; }
+
         grep -Fq 'Wait_For_LXX521_TrustKernel' "$RECOVERY_SOURCE/partitionmanager.cpp"
         grep -Fq 'TW_LXX521_TRUSTKERNEL' "$RECOVERY_SOURCE/Android.mk"
 
@@ -276,7 +285,6 @@ jobs:
         echo "LXX521_FBE_PATCH_SHA256=$PATCH_SHA256" >> "$GITHUB_ENV"
         echo "RECOVERY_BASE_COMMIT=$RECOVERY_BASE_COMMIT" >> "$GITHUB_ENV"
         echo "Applied LXX521 FBE patch $PATCH_SHA256 to recovery source $RECOVERY_BASE_COMMIT"
-
     - name: Building OrangeFox
       run: |
         cd ${GITHUB_WORKSPACE}/OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}
@@ -288,7 +296,6 @@ jobs:
         rm -rf out
         mka adbd ${{ inputs.BUILD_TARGET }}image
         echo "Done building your ${{ inputs.BUILD_TARGET }}.img"
-
     - name: Verify Vendor Ramdisk Size
       if: inputs.BUILD_TARGET == 'vendorboot'
       run: |
@@ -307,7 +314,6 @@ jobs:
           echo "If you set PATCH_CORE_MAKEFILE=false, verify the manifest branch already supports the variable."
           exit 1
         fi
-
     - name: Detect Built Image and Compute MD5
       run: |
         cd ${GITHUB_WORKSPACE}/OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}
@@ -327,7 +333,6 @@ jobs:
           exit 0
         fi
         echo "MD5_IMG=$(md5sum $OUT/$IMG_FILE | cut -d ' ' -f 1)" >> $GITHUB_ENV
-
     - name: Set Release Properties
       run: |
         echo "BUILD_DATE=$(TZ=Asia/Kolkata date +%Y%m%d)" >> $GITHUB_ENV
@@ -336,7 +341,6 @@ jobs:
           DEVICE_TREE_URL="${DEVICE_TREE_URL%.git}"
         fi
         echo "DEVICE_TREE_URL=${DEVICE_TREE_URL}" >> $GITHUB_ENV
-
     - name: Upload to Release
       uses: softprops/action-gh-release@v2
       with:
@@ -358,7 +362,6 @@ jobs:
           MD5 (img): ${{ env.MD5_IMG }}
           LXX521 FBE patch SHA256: ${{ env.LXX521_FBE_PATCH_SHA256 }}
           OrangeFox recovery base commit: ${{ env.RECOVERY_BASE_COMMIT }}
-
     - name: Release Ramdisks (debug)
       if: inputs.BUILD_TARGET == 'vendorboot'
       uses: softprops/action-gh-release@v2
