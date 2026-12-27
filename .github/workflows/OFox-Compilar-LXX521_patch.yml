@@ -265,6 +265,18 @@ jobs:
         git -C "$RECOVERY_SOURCE" apply "$PWD/$PATCH"
         git -C "$RECOVERY_SOURCE" diff --check
 
+        VOLD_PATCH="$DEVICE_DIR/patches/0002-lxx521-vold-aidl-gatekeeper.patch"
+        if [ -f "$VOLD_PATCH" ]; then
+          git -C system/vold apply --check "$PWD/$VOLD_PATCH"
+          git -C system/vold apply "$PWD/$VOLD_PATCH"
+          git -C system/vold diff --check
+          VOLD_PATCH_SHA256=$(sha256sum "$VOLD_PATCH" | cut -d ' ' -f 1)
+          echo "LXX521_VOLD_PATCH_SHA256=$VOLD_PATCH_SHA256" >> "$GITHUB_ENV"
+          echo "Applied LXX521 vold AIDL Gatekeeper patch $VOLD_PATCH_SHA256"
+        else
+          echo "::warning::Optional patch not found: $VOLD_PATCH"
+        fi
+
         # Confirm Keystore2 is delayed until the LXX521 TrustKernel-ready event.
         if [ ! -f "$KEYSTORE2_RC" ]; then
           echo "::error::Keystore2 init file is missing: $KEYSTORE2_RC"
@@ -378,6 +390,7 @@ jobs:
           MD5 (img): ${{ env.MD5_IMG }}
           MD5 (vendor_boot zip): ${{ env.MD5_VBOOT_ZIP }}
           LXX521 FBE patch SHA256: ${{ env.LXX521_FBE_PATCH_SHA256 }}
+          LXX521 vold Gatekeeper patch SHA256: ${{ env.LXX521_VOLD_PATCH_SHA256 }}
           OrangeFox recovery base commit: ${{ env.RECOVERY_BASE_COMMIT }}
     - name: Release Ramdisks (debug)
       if: inputs.BUILD_TARGET == 'vendorboot'
